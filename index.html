@@ -80,19 +80,16 @@ body{margin:0;background:radial-gradient(circle at 50% -10%,#14532d,#052e16 60%)
 .popsub{font-size:13px;color:#a7f3d0;margin-top:4px}
 .popx{position:absolute;top:8px;right:9px;background:rgba(255,255,255,.12);border:none;color:#e5e7eb;
   width:30px;height:30px;border-radius:50%;font-size:14px;cursor:pointer}
-.rotate{display:none}
-@media (orientation: portrait) and (max-width: 700px){
-  .rotate{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
-    position:fixed;inset:0;background:#052e16;z-index:200;font-size:22px;color:#86efac;text-align:center}
-  .rotate small{font-size:13px;color:#4ade80}
-}
-@media (orientation: landscape){
-  body{overflow:hidden}
-  .app{flex-direction:row;max-width:none;padding:6px;gap:10px}
-  .board{flex:0 0 auto;width:calc(100vh - 12px);height:calc(100vh - 12px);aspect-ratio:auto}
-  .side{flex:1 1 auto;display:flex;flex-direction:column;gap:6px;overflow:hidden}
-  .log{flex:1 1 auto;height:auto;min-height:50px}
-}
+.rotate{display:none!important}
+/* 横屏布局：真实横屏 或 手动强制横屏 */
+body.land{overflow:hidden}
+body.land .app{flex-direction:row;max-width:none;padding:6px;gap:10px}
+body.land .board{flex:0 0 auto;width:calc(100vh - 12px);height:calc(100vh - 12px);aspect-ratio:auto}
+body.land .side{flex:1 1 auto;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+body.land .log{flex:1 1 auto;height:auto;min-height:50px}
+body.force .app{position:fixed;top:0;left:100vw;width:100vh;height:100vw;
+  transform-origin:top left;transform:rotate(90deg)}
+body.force .board{width:calc(100vw - 12px);height:calc(100vw - 12px)}
 </style>
 </head>
 <body>
@@ -101,7 +98,11 @@ body{margin:0;background:radial-gradient(circle at 50% -10%,#14532d,#052e16 60%)
   <aside class="side">
     <div class="sidetop">
       <span class="brand">🎲 世界大富翁</span>
-      <span><button class="icobtn" id="btnSettings">⚙️</button><button class="icobtn" id="btnRestart">↻</button></span>
+      <span>
+        <button class="icobtn" id="btnRotate" title="强制横屏 / 竖屏">⟳</button>
+        <button class="icobtn" id="btnSettings">⚙️</button>
+        <button class="icobtn" id="btnRestart">↻</button>
+      </span>
     </div>
     <div class="players" id="players"></div>
     <div class="panel">
@@ -123,9 +124,10 @@ body{margin:0;background:radial-gradient(circle at 50% -10%,#14532d,#052e16 60%)
   </div>
 </div>
 
-<div class="rotate" id="rotate">📱 请把手机横过来<br><small>（点一下这里继续竖屏玩）</small></div>
+<div class="rotate" id="rotate"></div>
 
 <script src="ai.js"></script>
 <script src="game.js"></script>
+<script src="ui.js"></script>
 </body>
 </html>
