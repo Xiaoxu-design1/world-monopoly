@@ -81,7 +81,8 @@ var CHEST = [
   { t: "选美第二名，奖金 10 元。", a: "cash", v: 10 }
 ];
 
-var G = null, waiter = null, cellEls = [], aiBroken = false, aiCalls = 0;
+var G = null, waiter = null, cellEls = [], aiBroken = false;
+var PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 
 function el(id) { return document.getElementById(id); }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -96,6 +97,25 @@ function log(s) {
   box.scrollTop = box.scrollHeight;
 }
 function setMsg(s) { el("msg").textContent = s; }
+
+/* ---------- 弹窗 ---------- */
+var popChain = Promise.resolve();
+function showPopup(emoji, title, sub) {
+  return new Promise(function (res) {
+    el("popEmoji").textContent = emoji;
+    el("popTitle").textContent = title;
+    el("popSub").textContent = sub || "";
+    el("popup").classList.add("show");
+    el("popClose").onclick = function () {
+      el("popup").classList.remove("show");
+      res();
+    };
+  });
+}
+function popup(emoji, title, sub) {
+  popChain = popChain.then(function () { return showPopup(emoji, title, sub); });
+  return popChain;
+}
 
 function waitForClick() { return new Promise(function (res) { waiter = res; }); }
 function click(v) { if (waiter) { var w = waiter; waiter = null; w(v); } }
@@ -113,6 +133,33 @@ function showButtons(list) {
     };
     box.appendChild(b);
   });
+}
+
+/* ---------- 骰子 ---------- */
+function buildDie(d) {
+  var h = "";
+  for (var i = 0; i < 9; i++) h += "<i></i>";
+  d.innerHTML = h;
+}
+function setDie(d, n) {
+  var arr = PIPS[n] || [];
+  var dots = d.children;
+  for (var i = 0; i < 9; i++) dots[i].className = arr.indexOf(i) >= 0 ? "on" : "";
+}
+async function rollDiceAnim() {
+  var a = 1 + rnd(6), b = 1 + rnd(6);
+  var box = el("dicebox");
+  box.classList.add("rolling");
+  for (var i = 0; i < 8; i++) {
+    setDie(el("die1"), 1 + rnd(6));
+    setDie(el("die2"), 1 + rnd(6));
+    await sleep(65);
+  }
+  box.classList.remove("rolling");
+  setDie(el("die1"), a);
+  setDie(el("die2"), b);
+  G.dice = [a, b];
+  return { d1: a, d2: b, sum: a + b, doubles: a === b };
 }
 
 /* ---------- 棋盘 ---------- */
@@ -149,8 +196,12 @@ function renderBoard() {
   }
   var ctr = document.createElement("div");
   ctr.className = "center";
-  ctr.innerHTML = '<div class="ctitle">世界大富翁</div><div class="cdice" id="cdice">🎲</div><div class="cmsg" id="cmsg"></div>';
+  ctr.innerHTML = '<div class="ctitle">世界大富翁</div>'
+    + '<div class="dicebox" id="dicebox"><div class="die" id="die1"></div><div class="die" id="die2"></div></div>'
+    + '<div class="cmsg" id="cmsg"></div>';
   b.appendChild(ctr);
+  buildDie(el("die1")); buildDie(el("die2"));
+  setDie(el("die1"), 1); setDie(el("die2"), 1);
 }
 
 function paintCell(i) {
@@ -180,8 +231,8 @@ function renderPlayers() {
 function render() {
   renderPlayers();
   for (var i = 0; i < 40; i++) paintCell(i);
-  var cd = el("cdice"); if (cd) cd.textContent = G.dice[0] ? (G.dice[0] + " · " + G.dice[1]) : "🎲";
-  var cm = el("cmsg"); if (cm && G.players[G.turn]) cm.textContent = G.players[G.turn].name + " 的回合";
+  var cm = el("cmsg");
+  if (cm && G.players[G.turn]) cm.textContent = G.players[G.turn].name + " 的回合";
 }
 
 /* ---------- 规则 ---------- */
@@ -218,12 +269,13 @@ function rentOf(i, dice) {
   }
   return 0;
 }
-function buy(p, i) {
+async function buy(p, i) {
   var c = BOARD[i];
   p.cash -= c.price;
   G.owner[i] = p.idx;
   log(p.name + " 花 " + c.price + " 元买下 " + c.n);
   render();
+  await popup("🏙", p.name + " 买下 " + c.n, "价格 " + c.price + " 元 · 余额 " + p.cash);
 }
 function raiseMoney(p, need) {
   for (var i = 0; i < 40 && p.cash < need; i++) {
@@ -251,10 +303,10 @@ async function pay(p, amount, to) {
     render();
     return true;
   }
-  bankrupt(p, to);
+  await bankrupt(p, to);
   return false;
 }
-function bankrupt(p, to) {
+async function bankrupt(p, to) {
   p.out = true;
   for (var i = 0; i < 40; i++) {
     if (G.owner[i] === p.idx) {
@@ -267,24 +319,29 @@ function bankrupt(p, to) {
   log("💀 " + p.name + " 破产了！");
   render();
   checkOver();
+  await popup("💀", p.name + " 破产了！", to ? "所有资产归 " + to.name : "资产被银行收回");
 }
 function checkOver() {
   var alive = 0;
   for (var i = 0; i < 3; i++) if (!G.players[i].out) alive++;
   if (alive <= 1) G.over = true;
 }
-function gotoJail(p) { p.pos = 10; p.jail = 3; render(); log(p.name + " 进了监狱（3 回合）"); }
-
-/* ---------- 骰子 / 移动 ---------- */
-function rollDice() {
-  var a = 1 + rnd(6), b = 1 + rnd(6);
-  G.dice = [a, b];
-  return { d1: a, d2: b, sum: a + b, doubles: a === b };
+async function gotoJail(p) {
+  p.pos = 10; p.jail = 3; render();
+  log(p.name + " 进了监狱（3 回合）");
+  await popup("🚔", p.name + " 进了监狱", "3 回合后才有机会出来");
 }
+
+/* ---------- 移动 ---------- */
 async function move(p, steps) {
   for (var k = 0; k < steps; k++) {
     p.pos = (p.pos + 1) % 40;
-    if (p.pos === 0) { p.cash += 200; log(p.name + " 经过起点，+200 元"); }
+    if (p.pos === 0) {
+      p.cash += 200;
+      log(p.name + " 经过起点，+200 元");
+      render();
+      await popup("💰", p.name + " 经过起点", "+200 元 · 余额 " + p.cash);
+    }
     render();
     await sleep(55);
   }
@@ -327,7 +384,7 @@ async function landOn(p, diceSum) {
       if (p.ai) yes = await aiBuy(p, i);
       else yes = await askBuy(p, i);
       if (yes) {
-        if (p.cash >= c.price) buy(p, i);
+        if (p.cash >= c.price) await buy(p, i);
         else log(p.name + " 现金不够，买不起 " + c.n);
       }
     } else if (G.owner[i] !== p.idx && !G.mortgaged[i] && !G.players[G.owner[i]].out) {
@@ -336,30 +393,37 @@ async function landOn(p, diceSum) {
       if (rent > 0) {
         log(p.name + " 踩到 " + owner.name + " 的 " + c.n + "，要交 " + rent + " 元");
         await pay(p, rent, owner);
+        await popup("💸", p.name + " 给 " + owner.name + " 交过路费", c.n + " · " + rent + " 元");
       }
     }
     return;
   }
-  if (c.t === "tax") { log(p.name + " 交" + c.n + " " + c.amt + " 元"); await pay(p, c.amt, null); return; }
+  if (c.t === "tax") {
+    log(p.name + " 交" + c.n + " " + c.amt + " 元");
+    await pay(p, c.amt, null);
+    await popup("🧾", p.name + " 缴纳" + c.n, c.amt + " 元");
+    return;
+  }
   if (c.t === "chance" || c.t === "chest") {
     var deck = c.t === "chance" ? CHANCE : CHEST;
     var card = deck[rnd(deck.length)];
     log(p.name + " 抽到" + (c.t === "chance" ? "机会" : "命运") + "：" + card.t);
+    await popup(c.t === "chance" ? "🎴" : "🃏", p.name + " 抽到" + (c.t === "chance" ? "机会" : "命运"), card.t);
     await applyCard(p, card);
     return;
   }
-  if (c.t === "getjail") { gotoJail(p); return; }
+  if (c.t === "getjail") { await gotoJail(p); return; }
   if (c.t === "jail") { log(p.name + " 只是路过监狱"); return; }
   if (c.t === "free") { log(p.name + " 在免费停车场歇一会"); return; }
   if (c.t === "go") { log(p.name + " 停在起点"); return; }
 }
 
 async function applyCard(p, card) {
-  await sleep(350);
+  await sleep(280);
   switch (card.a) {
     case "move": await advanceTo(p, card.v); break;
     case "back": p.pos = (p.pos - card.v + 40) % 40; render(); await landOn(p); break;
-    case "jail": gotoJail(p); break;
+    case "jail": await gotoJail(p); break;
     case "cash":
       if (card.v >= 0) { p.cash += card.v; render(); }
       else await pay(p, -card.v, null);
@@ -419,7 +483,6 @@ function aiFail(e) {
 
 async function dsChat(sys, usr) {
   if (aiBroken || !DSAPI.conf.key) throw new Error("NO_AI");
-  aiCalls++;
   return await DSAPI.chat(sys, usr);
 }
 
@@ -468,12 +531,13 @@ function buildableList(p) {
   for (var i = 0; i < 40; i++) if (canBuild(p, i)) a.push(i);
   return a;
 }
-function buildHouse(p, i) {
+async function buildHouse(p, i, silent) {
   var c = BOARD[i];
   G.houses[i]++;
   p.cash -= c.house;
   log(p.name + " 在 " + c.n + " 盖了" + (G.houses[i] >= 5 ? "酒店" : "房子") + "，花 " + c.house + " 元");
   render();
+  if (!silent) await popup("🏠", p.name + " 在 " + c.n + " 盖了一栋", G.houses[i] >= 5 ? "升级成酒店！" : ("房子 " + G.houses[i] + " 栋 · 花 " + c.house + " 元"));
 }
 
 async function aiBuild(p) {
@@ -491,10 +555,10 @@ async function aiBuild(p) {
       var hit = -1;
       for (var k = 0; k < cands.length; k++) if (BOARD[cands[k]].n === name) hit = cands[k];
       if (hit < 0) return;
-      buildHouse(p, hit);
+      await buildHouse(p, hit);
     } catch (e) {
       aiFail(e);
-      if (cands.length && p.cash > 600) buildHouse(p, cands[0]);
+      if (cands.length && p.cash > 600) await buildHouse(p, cands[0]);
       return;
     }
   }
@@ -549,7 +613,7 @@ function renderManage() {
   el("overlay").classList.add("show");
   el("mgClose").onclick = closeOverlay;
   Array.prototype.forEach.call(el("modal").querySelectorAll("button"), function (b) {
-    if (b.dataset.b !== undefined) b.onclick = function () { buildHouse(p, +b.dataset.b); renderManage(); };
+    if (b.dataset.b !== undefined) b.onclick = function () { buildHouse(p, +b.dataset.b, true); renderManage(); };
     if (b.dataset.s !== undefined) b.onclick = function () { sellHouse(p, +b.dataset.s); renderManage(); };
     if (b.dataset.m !== undefined) b.onclick = function () { mortgage(p, +b.dataset.m); renderManage(); };
     if (b.dataset.u !== undefined) b.onclick = function () { unmortgage(p, +b.dataset.u); renderManage(); };
@@ -591,7 +655,7 @@ async function doTurn(p) {
       } else if (act === "card") {
         p.cards--; p.jail = 0; log(p.name + " 用掉出狱许可证");
       } else {
-        var dj = rollDice(); G.lastRoll = dj.sum; render();
+        var dj = await rollDiceAnim(); G.lastRoll = dj.sum; render();
         log(p.name + " 掷出 " + dj.d1 + " + " + dj.d2 + " = " + dj.sum);
         if (dj.doubles) {
           p.jail = 0; log(p.name + " 掷出对子，出狱！");
@@ -603,7 +667,7 @@ async function doTurn(p) {
         if (p.jail === 0) {
           log(p.name + " 交 50 元保释出狱");
           await pay(p, 50, null);
-          var dn = rollDice(); G.lastRoll = dn.sum; render();
+          var dn = await rollDiceAnim(); G.lastRoll = dn.sum; render();
           await move(p, dn.sum); await landOn(p, dn.sum);
         }
         return;
@@ -622,7 +686,7 @@ async function doTurn(p) {
       await sleep(650);
     }
 
-    var d = rollDice(); G.lastRoll = d.sum; render();
+    var d = await rollDiceAnim(); G.lastRoll = d.sum; render();
     log(p.name + " 掷出 " + d.d1 + " + " + d.d2 + " = " + d.sum + (d.doubles ? "（对子）" : ""));
     await move(p, d.sum);
     await landOn(p, d.sum);
@@ -630,7 +694,7 @@ async function doTurn(p) {
 
     if (d.doubles && p.jail === 0) {
       doubles++;
-      if (doubles === 3) { log(p.name + " 连续三次对子，直接进监狱！"); gotoJail(p); return; }
+      if (doubles === 3) { log(p.name + " 连续三次对子，直接进监狱！"); await gotoJail(p); return; }
       continue;
     }
     return;
@@ -672,7 +736,7 @@ function initGame() {
       { idx: 1, name: "DeepSeek 甲", color: "#ef4444", cash: 1500, pos: 0, jail: 0, cards: 0, out: false, ai: true, persona: "激进，抢地积极，爱盖房" },
       { idx: 2, name: "DeepSeek 乙", color: "#22c55e", cash: 1500, pos: 0, jail: 0, cards: 0, out: false, ai: true, persona: "稳健，算得细，先攒钱" }
     ],
-    owner: [], houses: [], mortgaged: [], turn: 0, over: false, dice: [0, 0], lastRoll: 0
+    owner: [], houses: [], mortgaged: [], turn: 0, over: false, dice: [1, 1], lastRoll: 0
   };
   for (var i = 0; i < 40; i++) { G.owner[i] = -1; G.houses[i] = 0; G.mortgaged[i] = false; }
   renderBoard();
@@ -724,6 +788,7 @@ function openStart() {
 
 el("btnSettings").onclick = openSettings;
 el("btnRestart").onclick = function () { if (confirm("重开一局？")) location.reload(); };
+el("rotate").onclick = function () { el("rotate").style.display = "none"; };
 
 if (DSAPI.conf.key) { initGame(); mainLoop(); } else { initGame(); openStart(); }
 
